@@ -8,3 +8,4 @@ coverage/
 .DS_Store
 cofrinho-*.json
 backups/
+dist/
