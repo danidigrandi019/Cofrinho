@@ -295,7 +295,7 @@ function show(title,fields,action,fn,extras=''){
  $('form').onsubmit=e=>{e.preventDefault();try{fn?.()}catch(error){$('err').textContent=error.message}};
  if(!modal.open)modal.showModal();
  modal.scrollTop=0;
- ($('value')||$('controls').querySelector('button')||$('close')).focus();
+ ($('value')||$('countType')||$('controls').querySelector('button')||$('close')).focus({preventScroll:true});
 }
 function amountInput(n,label){return '<label for="value">'+label+'</label><div class="amount"><span>R$</span><input id="value" inputmode="decimal" placeholder="0,00" autocomplete="off" maxlength="19" value="'+(n?(n/100).toFixed(2).replace('.',','):'')+'"></div>'}
 function readValue(){const n=parseMoney($('value').value);if(!n)throw Error('Digite um valor entre R$ 0,01 e '+real(limit)+'.');return n}
@@ -516,6 +516,12 @@ $('actual').onclick=()=>{view='balance';renderPlanner()};
 $('whatif').onclick=()=>{view='plan';renderPlanner()};
 document.querySelectorAll('[data-span]').forEach(b=>b.onclick=()=>{span=+b.dataset.span;renderPlanner()});
 
+function progressOf(g){
+ return Math.min(100,Math.floor(g.saved*1000/g.value)/10);
+}
+function progressLabel(g){
+ return privateMode?'••':progressOf(g).toLocaleString('pt-BR')+'%';
+}
 function updateGoal(g,amount){
  const info=$('goalInfo'),creator=$('creator');
  const oldProgress=Number(info.querySelector('.track')?.getAttribute('aria-valuenow') || 0);
@@ -525,8 +531,8 @@ function updateGoal(g,amount){
  $('review').hidden=!data.previousGoal||!!g||privateMode;
  if(!g){info.innerHTML='';return}
  const reached=amount>=g.value;
- const progress=privateMode?0:Math.min(100,Math.floor(amount*1000/g.value)/10);
- const label=privateMode?'••':progress.toLocaleString('pt-BR')+'%';
+ const progress=privateMode?0:progressOf(g);
+ const label=progressLabel(g);
  const remaining=privateMode?'Valores ocultos':reached?'Meta atingida':'Faltam '+cash(g.value-amount);
  info.innerHTML='<div class="goalTop"><h3>'+txt(g.name)+'</h3><strong>'+label+'</strong></div><div class="track" role="progressbar" aria-label="Progresso da meta" aria-valuemin="0" aria-valuemax="100" '+(privateMode?'':'aria-valuenow="'+progress+'"')+'><div style="width:'+progress+'%"></div></div><div class="goalBottom"><span>'+remaining+'</span><span>Meta de '+cash(g.value)+'</span></div>';
  if(!privateMode && progress!==oldProgress && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
@@ -594,7 +600,7 @@ function renderGoals(){
     (privateMode?'':'<div class="strip">'+data.goals.map((g,i)=>'<i style="width:'+(all?g.saved/all*100:0)+'%;background:'+colors(i)+'"></i>').join('')+'</div>')+
     '<small>'+cash(reserved(data.goals))+' em metas de um total de '+cash(all)+'.</small>';
   $('goalList').innerHTML=data.goals.map((g,i)=>
-    '<button class="goalRow" data-goal="'+g.id+'" aria-pressed="'+(g.id===current?.id)+'"><i style="background:'+colors(i)+'"></i><span><b>'+txt(g.name)+'</b><small>'+cash(g.saved)+' de '+cash(g.value)+'</small></span><strong>'+(privateMode?'••':Math.floor(g.saved/g.value*100)+'%')+'</strong>'+icon('next')+'</button>'
+    '<button class="goalRow" data-goal="'+g.id+'" aria-pressed="'+(g.id===current?.id)+'"><i style="background:'+colors(i)+'"></i><span><b>'+txt(g.name)+'</b><small>'+cash(g.saved)+' de '+cash(g.value)+'</small></span><strong>'+progressLabel(g)+'</strong>'+icon('next')+'</button>'
   ).join('')||'<p class="muted">Crie sua primeira meta para separar uma parte do saldo.</p>';
 }
 function division(){
@@ -681,7 +687,7 @@ function countMoney(){
    return [unit,/^\d{0,6}$/.test(value)?Number(value):NaN];
  })));
  const choice='<div class="countTop"><label for="countType">O que você está contando?</label><select id="countType"><option value="entry">Só o dinheiro novo</option><option value="all">Todo o cofrinho</option></select><strong id="sumCash" aria-live="polite"></strong><small id="difference"></small></div>';
- show('Contar dinheiro',choice+'<div class="denoms">'+rows+'</div>','Revisar lançamento',()=>{
+ show('Contar dinheiro',choice+'<div class="denoms" id="cashRows">'+rows+'</div>','Revisar lançamento',()=>{
    const sum=calculate(),all=$('countType').value==='all',amount=sum-(all?total():0);
    if(!sum||sum>limit)throw Error('Confira o total contado.');
    if(!amount)throw Error('A contagem já confere com o saldo.');
@@ -695,6 +701,7 @@ function countMoney(){
      $('difference').textContent=$('countType').value==='all'?(diff?(diff>0?'Entrada de ':'Retirada de ')+real(Math.abs(diff)):'O saldo confere.'):'Confira o valor antes de confirmar a entrada.';
    }catch(e){$('sumCash').textContent='—';$('difference').textContent=e.message}
  }
+ $('cashRows').scrollTop=0;
  $('countType').onchange=update;
  for(const unit of denominations)$('qty'+unit).oninput=update;
  document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{
@@ -716,7 +723,7 @@ const awards={
  done:['Meta atingida','Complete uma meta','check']
 };
 function comparison(key){
- const {current,previous,end,delta}=monthlyComparison(stats,key,day());
+ const {previous,end,delta}=monthlyComparison(stats,key,day());
  if(!previous)return '';
  const periodText=end?'até o dia '+end+' de cada mês':'nos dois meses completos';
  const variation=Math.abs(delta)*100/previous;
@@ -730,7 +737,8 @@ function tip(){
    const saved=f.left-Math.ceil(f.gap*f.days/(f.net+500*f.days));
    if(saved>0)return 'Com mais '+real(500)+' por dia, você pode antecipar '+txt(focused().name)+' em '+daysText(saved)+', se dedicar todo o ritmo de economia a essa meta.';
  }
- if(comparison(m))return comparison(m);
+ const insight=comparison(m);
+ if(insight)return insight;
  if(stats.streak>=2)return 'Você guardou dinheiro por '+daysText(stats.streak)+' seguidos. Seu recorde é de '+daysText(stats.record)+'.';
  if(f?.gap>0)return 'Para alcançar '+txt(focused().name)+' em 30 dias, reserve '+real(Math.ceil(f.gap/30))+' por dia.';
  if(stats.months.get(m)?.days)return 'Você guardou dinheiro em '+daysText(stats.months.get(m).days)+' neste mês. Confira seu calendário.';
@@ -770,7 +778,7 @@ function recap(){
  const visible=Object.keys(awards).filter(k=>!privateMode||['start','three'].includes(k));
  $('earnedCount').textContent=visible.filter(k=>data.earned.includes(k)).length+' de '+visible.length;
  $('medals').innerHTML=visible.map(k=>{
-   const [name,desc,mark]=awards[k],done=data.earned.includes(k);
+   const [name,,mark]=awards[k],done=data.earned.includes(k);
    return '<button data-award="'+k+'" class="'+(done?'won':'')+'" aria-label="'+name+' · '+(done?'Conquistado':'Pendente')+'"><span class="glyph">'+icon(done?mark:'lock')+'</span>'+name+'</button>';
  }).join('');
 }
