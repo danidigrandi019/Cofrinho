@@ -9,6 +9,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" as="image" href="/cofrinho-192.png">
 <link rel="stylesheet" href="/src/style.css">
+<link rel="stylesheet" href="/src/tabs.css">
 </head>
 <body>
 <div id="gate" data-mode="busy">
@@ -27,10 +28,10 @@
 <main id="dashboard" hidden>
 <header>
 <div class="flex logo"><img class="brand" src="/cofrinho-192.png" width="44" height="44" alt=""><h1>Cofrinho</h1><span id="sync" role="status" aria-label="Sincronizando" hidden></span></div>
-<div class="tools"><button class="glass" id="backup" aria-label="Backup" title="Backup" data-icon="save"><span>Backup</span></button><button class="icon glass" id="theme" aria-label="Mudar tema"></button><button class="icon glass" id="account" aria-label="Minha conta" title="Minha conta" data-icon="user"></button></div>
+<div class="tools"><button class="glass" id="countMoney" aria-label="Contar dinheiro" title="Contar dinheiro" data-icon="counter"><span>Contar dinheiro</span></button><button class="icon glass" id="theme" aria-label="Mudar tema"></button><button class="icon glass" id="account" aria-label="Minha conta" title="Minha conta" data-icon="user"></button></div>
 </header>
 <p id="warning" role="alert"></p>
-<div class="dash">
+<div class="dash" id="home">
 <section class="panel hero" aria-label="Dinheiro guardado">
 <div class="flex label">Saldo guardado<button id="visibility" class="icon" aria-label="Ocultar valores"></button></div>
 <div id="balance" aria-live="polite">R$ 0,00</div>
@@ -45,7 +46,7 @@
 <div class="monthNet">Saldo do mês<b id="net"></b></div>
 </section>
 <section class="panel" id="goalBox">
-<div class="heading"><div class="flex" data-icon="target"><h2>Minha meta</h2></div><button class="icon" id="editGoal" aria-label="Editar meta" title="Editar meta" data-icon="edit" hidden></button></div>
+<div class="heading"><div class="flex" data-icon="target"><h2 id="goalTitle">Minha meta</h2></div><button class="icon" id="editGoal" aria-label="Editar meta" title="Editar meta" data-icon="edit" hidden></button></div>
 <form id="creator" autocomplete="off" novalidate>
 <div class="compose"><div><label for="goalName">Nome da meta</label><input id="goalName" maxlength="40" placeholder="Dê um nome" required></div>
 <div><label for="goalValue">Valor da meta</label><div class="price"><span>R$</span><input id="goalValue" inputmode="decimal" maxlength="19" placeholder="0,00" required></div></div></div>
@@ -53,17 +54,68 @@
 <button type="submit" class="primary" id="newGoal" data-icon="plus">Criar meta</button>
 <button type="button" class="link" id="review" hidden>Revisar meta anterior</button>
 </form><div id="goalInfo" hidden></div><div id="outlook" hidden></div>
+<button class="link" id="moreGoals">Ver todas as metas</button>
 </section>
-<section class="panel trends" aria-label="Evolução do saldo">
-<div class="heading"><div class="flex" data-icon="chart"><h2>Evolução</h2></div>
+<section id="trends" class="panel trends" aria-label="Evolução do saldo">
+<div class="heading"><div class="flex" data-icon="chart"><h2 id="chartTitle">Evolução</h2></div>
 <div class="segment" id="modeSwitch" role="group" aria-label="Visualização" hidden><button id="actual">Saldo</button><button id="whatif">Simular</button></div></div>
 <div id="planControls" hidden></div><div id="plot"></div><div class="underPlot"><span id="planMessage" aria-live="polite"></span><div id="ranges" role="group" aria-label="Período do gráfico" hidden><button data-span="7">7 dias</button><button data-span="30">30 dias</button><button data-span="90">90 dias</button></div></div>
 </section>
-<section class="panel history">
+<button class="panel insight" id="homeInsight"><span class="glyph" data-icon="spark"></span><span id="homeTip"></span><span data-icon="next"></span></button>
+<section class="panel history" id="history">
 <div class="heading"><div class="flex" data-icon="clock"><h2>Histórico</h2><span class="muted" id="count"></span></div>
 <div class="segment tabs" role="group" aria-label="Filtrar histórico"><button data-filter="0" aria-pressed="true">Tudo</button><button data-filter="1" aria-pressed="false">Entradas</button><button data-filter="-1" aria-pressed="false">Saídas</button></div></div>
 <div id="list"></div></section>
 </div>
+<section id="goals" class="screen" hidden>
+  <div class="pageHead"><h2>Metas</h2><button class="primary" id="createGoal" data-icon="plus">Nova meta</button></div>
+  <div class="split">
+    <div class="stack">
+      <section class="panel">
+        <div class="heading"><h3>Divisão do saldo</h3><button class="link" id="distribute">Redistribuir</button></div>
+        <div class="allocation" id="allocation"></div>
+        <div id="goalList"></div>
+      </section>
+    </div>
+    <div id="goalFocus" class="stack"></div>
+  </div>
+</section>
+<section id="analysis" class="screen" hidden>
+  <div class="pageHead"><h2>Análises</h2><div class="period glass"><button id="prevMonth" class="icon" data-icon="prev" aria-label="Mês anterior"></button><span id="periodLabel"></span><button id="nextMonth" class="icon" data-icon="next" aria-label="Próximo mês"></button></div></div>
+  <div class="split">
+    <div class="stack">
+      <section class="panel"><h3>Retrospectiva do mês</h3><div id="recap"></div></section>
+      <section class="panel"><div class="flex" data-icon="chart"><h3>Entradas e saídas</h3></div><div id="bars"></div></section>
+    </div>
+    <div class="stack">
+      <section class="panel"><div class="heading"><h3>Dias de economia</h3><span class="badge" id="dayCount"></span></div><div id="calendar"></div><div id="dayDetail" aria-live="polite"></div></section>
+      <section class="panel"><div class="heading"><h3>Conquistas</h3><span class="badge" id="earnedCount"></span></div><div id="medals"></div></section>
+    </div>
+  </div>
+</section>
+<section id="profile" class="screen" hidden>
+  <div class="pageHead"><h2>Perfil</h2></div>
+  <div class="split">
+    <div class="stack">
+      <section class="panel"><div class="identity"><span id="initial"></span><div><h3 id="userName"></h3><p class="muted" id="accountName"></p></div></div>
+      <button class="option" id="security" data-icon="shield">Acesso e segurança<span data-icon="next"></span></button>
+      <button class="option negative" id="leave" data-icon="exit">Sair da conta</button></section>
+    </div>
+    <div class="stack">
+      <section class="panel"><h3>Preferências</h3>
+        <button class="option" id="dark" data-icon="moon" role="switch" aria-checked="false">Tema escuro<span class="toggle"></span></button>
+        <button class="option" id="hideCash" data-icon="off" role="switch" aria-checked="false">Ocultar valores<span class="toggle"></span></button>
+      </section>
+      <section class="panel"><h3>Seus dados</h3><button class="option" id="backup" data-icon="save">Backup e restauração<span data-icon="next"></span></button><p class="muted">Baixe uma cópia das movimentações, metas e conquistas ou restaure um arquivo anterior.</p></section>
+    </div>
+  </div>
+</section>
+<nav id="dock" aria-label="Navegação principal">
+  <button data-screen="home" data-icon="home" aria-current="page">Início</button>
+  <button data-screen="goals" data-icon="target">Metas</button>
+  <button data-screen="analysis" data-icon="bars">Análises</button>
+  <button data-screen="profile" data-icon="user">Perfil</button>
+</nav>
 </main>
 <dialog id="modal" aria-labelledby="title"><div class="heading"><h2 id="title"></h2><button class="icon" id="close" aria-label="Fechar" data-icon="close"></button></div>
 <form id="form"><div id="fields"></div><p id="err" role="alert"></p><div id="controls"></div></form></dialog>

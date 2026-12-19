@@ -1,7 +1,16 @@
 import {createAuthClient} from '@neon/auth';
 import {authURL, vault, Conflict, LoginRequired} from './cloud.js';
 const $=id=>document.getElementById(id);
+import {readGoals,free,reserved,moveCash,report,monthShift,monthlyComparison,denominations,cashTotal,milestones} from './savings.js';
 const paths={
+ home:'M3 10l9-7 9 7v9q0 2-2 2h-5v-7h-4v7H5q-2 0-2-2z',
+ bars:'M4 20v-6h3v6zM11 20V4h3v16zM18 20V9h3v11z',
+ prev:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',
+ exit:'M10 3H5q-2 0-2 2v14q0 2 2 2h5M10 12h11m-5-5 5 5-5 5',
+ counter:'M6 2h12q2 0 2 2v16q0 2-2 2H6q-2 0-2-2V4q0-2 2-2M8 7h8M8 12h.1m4 0h.1m4 0h.1M8 17h.1m4 0h.1m4 0h.1',
+ lock:'M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2M8 10V7a4 4 0 1 1 8 0v3M12 14v3',
+ trophy:'M7 3h10v7a5 5 0 0 1-10 0zM7 5H3q0 6 5 6M17 5h4q0 6-5 6M12 15v5m-4 1h8',
+ check:'M4 12l5 5L20 6',
  user:'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0',
  chart:'M3 4v15q0 2 2 2h16M7 14l4-5 4 3 6-8',
  info:'M21.5 12A9.5 9.5 0 1 1 2.5 12a9.5 9.5 0 0 1 19 0M12 11v5m0-9v.5',
@@ -55,10 +64,12 @@ function checked(data){
  }
  if(data.goal===undefined)throw Error(bad);
  const current=validGoal(data.goal);
- const goal=current?.name?current:null;
- return {version:1,items,goal,previousGoal:goal?null:validGoal(data.previousGoal||current),customGoals:true};
+ const goals=readGoals(data.goals,current?.name?current:null,balance,limit);
+ const goal=goals.length?{name:goals[0].name,value:goals[0].value}:null;
+ const earned=milestones(report(items,day()),goals,Array.isArray(data.earned)?data.earned:[]);
+ return {version:1,items,goal,goals,earned,previousGoal:goal?null:validGoal(data.previousGoal||current),customGoals:true};
 }
-let data={version:1,items:[],goal:null},isLight=true,privateMode=false,filter=0,shown=6,timer;
+let data={version:1,items:[],goal:null,goals:[],earned:[]},isLight=true,privateMode=false,filter=0,shown=6,timer;
 const modal=$('modal'),cash=n=>privateMode?'R$ ••••':real(n),total=()=>data.items.reduce((n,e)=>n+e.value,0);
 const auth = createAuthClient(authURL);
 let account, db, revision = 0, recovery = null, saving = false, refreshing = false;
@@ -158,9 +169,7 @@ async function signOut() {
   }
 }
 $('switchAccount').onclick = signOut;
-$('account').onclick = () => show('Minha conta',
-  '<p class="muted" id="accountName">' + txt(account.email || account.name || 'Google') + '</p>',
-  'Sair da conta', signOut);
+
 if (channel) channel.onmessage = event => {
   if (event.data === 'logout') location.reload();
   else refresh();
@@ -178,6 +187,8 @@ function commit(next,msg,restore=false) {
 
 async function persist(value,msg,restore) {
   const before = total(), previousGoal = data.goal?.value;
+  const award = value.earned.filter(k=>!data.earned.includes(k)).at(-1);
+  const achieved = value.goals.some(g=>g.saved===g.value&&!data.goals.some(old=>old.id===g.id&&old.saved===old.value));
   const submit = (modal.open ? $('form') : $('creator')).querySelector('button[type=submit],button.primary');
   const label = submit?.innerHTML;
   saving = true;
@@ -220,10 +231,9 @@ async function persist(value,msg,restore) {
   render();
   if (!privateMode && before !== total()) animateBalance();
   channel?.postMessage('updated');
-  if (!restore && data.goal && total() >= data.goal.value &&
-      (before < data.goal.value || previousGoal !== data.goal.value) && !privateMode) {
+  if (!restore && !privateMode && (achieved||award)) {
     celebrate();
-    notice('Meta atingida! Parabéns!');
+    notice(achieved?'Meta atingida! Parabéns!':'Conquista desbloqueada · '+awards[award][0]);
   } else notice(msg);
 }
 function fit(){
@@ -257,14 +267,14 @@ function render(){
  document.querySelector('meta[name=theme-color]').content=isLight?'#f4f7fc':'#0d1524';
  setIcon('theme',isLight?'moon':'sun',isLight?'Usar tema escuro':'Usar tema claro');
  setIcon('visibility',privateMode?'off':'eye',privateMode?'Mostrar valores':'Ocultar valores');
- const amount=total(),g=data.goal;
+ const amount=total(),g=focused();
  showBalance(amount);fit();
  const period=day().slice(0,7),entries=data.items.filter(e=>e.date.startsWith(period));
  $('month').textContent=new Date().toLocaleDateString('pt-BR',{month:'short',year:'numeric'}).replace(' de ',' ').replace('.','');
  $('incoming').textContent=cash(entries.reduce((n,e)=>n+Math.max(e.value,0),0));
  $('outgoing').textContent=cash(entries.reduce((n,e)=>n-Math.min(e.value,0),0));
  $('net').textContent=cash(entries.reduce((n,e)=>n+e.value,0));
- updateGoal(g,amount);renderPlanner();
+ updateGoal(g,g?.saved||0);renderPlanner();renderExtras();
  fitMetric('incoming');fitMetric('outgoing');fitMetric('net');
  renderList();
 }
@@ -289,30 +299,34 @@ function show(title,fields,action,fn,extras=''){
 }
 function amountInput(n,label){return '<label for="value">'+label+'</label><div class="amount"><span>R$</span><input id="value" inputmode="decimal" placeholder="0,00" autocomplete="off" maxlength="19" value="'+(n?(n/100).toFixed(2).replace('.',','):'')+'"></div>'}
 function readValue(){const n=parseMoney($('value').value);if(!n)throw Error('Digite um valor entre R$ 0,01 e '+real(limit)+'.');return n}
-function entry(sign,index){
+function entry(sign,index,preset=null){
  const item=data.items[index],adding=sign>0;
  const buttons=[5,10,20,50,100].map(n=>'<button type="button" data-add="'+n+'">+'+n+'</button>').join('');
  show(item?'Editar '+(adding?'entrada':'saída'):adding?'Guardar dinheiro':'Tirar dinheiro',
- amountInput(item?Math.abs(item.value):0,adding?'Quanto você guardou?':'Quanto você tirou?')+'<div class="fast">'+buttons+'</div>'+
- '<label for="note">Descrição <small>(opcional)</small></label><input id="note" maxlength="70" placeholder="'+(adding?'Ex. Troco do dia':'Ex. Lanche')+'" value="'+txt(item?.note||'')+'">'+
- '<label for="date">Data</label><input id="date" type="date" min="1900-01-01" max="'+day()+'" value="'+(item?.date||day())+'" required>',item?'Salvar alterações':adding?'Confirmar entrada':'Confirmar retirada',()=>{
+ amountInput(item?Math.abs(item.value):preset?.amount||0,adding?'Quanto você guardou?':'Quanto você tirou?')+'<div class="fast">'+buttons+'</div>'+
+ '<label for="note">Descrição <small>(opcional)</small></label><input id="note" maxlength="70" placeholder="'+(adding?'Ex. Troco do dia':'Ex. Lanche')+'" value="'+txt(item?.note||preset?.note||'')+'">'+
+ (item?'':destination(sign))+'<label for="date">Data</label><input id="date" type="date" min="1900-01-01" max="'+day()+'" value="'+(item?.date||day())+'" required>',item?'Salvar alterações':adding?'Confirmar entrada':'Confirmar retirada',()=>{
  const value=readValue()*sign;
  if(!adding&&-value>total()-(item?.value||0))throw Error('A retirada não pode passar do saldo disponível.');
  const e={date:$('date').value,note:$('note').value.trim(),value};
  const items=data.items.slice();
  if(item)items[index]=e;else items.unshift(e);
- commit({...data,items},item?'Registro atualizado.':adding?'Dinheiro guardado!':'Retirada registrada.');
+ if(item)return amend(items,'Registro atualizado.');
+ const target=$('dest')?.value;
+ if(target==='*')return amend(items,'Retirada registrada.');
+ const goals=moveCash(data.goals,total(),value,target);
+ commit({...data,items,goals},adding?'Dinheiro guardado!':'Retirada registrada.');
  },item?'<button type="button" class="secondary negative" id="delete">Excluir registro</button>':'');
  document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{
  const n=parseMoney($('value').value)+Number(b.dataset.add)*100;
  $('value').value=(n/100).toFixed(2).replace('.',',');$('err').textContent='';
  });
- if(item)$('delete').onclick=()=>show('Excluir registro?','<p>O saldo será recalculado sem '+(adding?'essa entrada':'essa retirada')+' de '+cash(Math.abs(item.value))+'.</p>','Excluir registro',()=>commit({...data,items:data.items.filter((_,i)=>index!==i)},'Registro excluído.'),'<button type="button" class="secondary" id="cancel">Cancelar</button>');
+ if(item)$('delete').onclick=()=>show('Excluir registro?','<p>O saldo será recalculado sem '+(adding?'essa entrada':'essa retirada')+' de '+cash(Math.abs(item.value))+'.</p>','Excluir registro',()=>amend(data.items.filter((_,i)=>index!==i),'Registro excluído.'),'<button type="button" class="secondary" id="cancel">Cancelar</button>');
 }
 function restoreData(saved){
  const clean=checked(saved);
  // Older backups did not distinguish an automatic preset from a user-entered goal.
- if(saved.customGoals!==true&&clean.goal)return {...clean,goal:null,previousGoal:clean.goal};
+ if(saved.customGoals!==true&&saved.goals===undefined&&clean.goal)return {...clean,goals:[],earned:milestones(report(clean.items,day()),[]),goal:null,previousGoal:clean.goal};
  return clean;
 }
 const dayMs=86400000;
@@ -365,7 +379,7 @@ function forecastCard(g,amount,today){
  let title='',sentence='';
  if(f.state==='ready'){
  title='Em '+dateDistance(f.left);
- sentence='Mantendo a média de '+real(Math.round(f.net*7/f.days))+' por semana, você chega à meta por volta de <b>'+prettyDate(f.eta)+'</b>.';
+ sentence='Se destinar a esta meta sua média de '+real(Math.round(f.net*7/f.days))+' por semana, você chega à meta por volta de <b>'+prettyDate(f.eta)+'</b>.';
  }else if(f.state==='short'){
  title='Previsão de chegada';
  sentence=f.days===0?'A previsão usa 7 dias de histórico. Você já pode testar um valor em Simular.':'Falta'+(7-f.days===1?' 1 dia':'m '+(7-f.days)+' dias')+' de histórico para estimar seu ritmo.';
@@ -385,7 +399,7 @@ function forecastCard(g,amount,today){
 function explainPace(){
  const f=forecastNow;
  const facts=f.days>0?'<div class="facts"><p>Período <b>'+shortDate(f.start)+' a '+shortDate(day())+'</b></p><p>Entradas menos saídas <b>'+real(f.net)+'</b></p><p>Média por dia <b>'+real(Math.round(f.net/f.days))+'</b></p><p>Falta guardar <b>'+real(f.gap)+'</b></p></div>':'';
- show('Como calculo a previsão',facts+'<p class="muted">O primeiro dia conta como saldo inicial. Depois de 7 dias, uso até os últimos 30 dias corridos, inclusive os dias em que você não guardou nada.</p><p class="muted">Desconto as retiradas das entradas e divido o que falta pela média diária positiva. A data muda conforme seus registros. A simulação fica separada.</p>','Entendi',()=>modal.close());
+ show('Como calculo a previsão',facts+'<p class="muted">O primeiro dia conta como saldo inicial. Depois de 7 dias, uso até os últimos 30 dias corridos, inclusive os dias em que você não guardou nada.</p><p class="muted">Desconto as retiradas das entradas e divido o que falta pela média diária positiva. A estimativa considera que toda a economia futura irá para a meta escolhida. A simulação fica separada.</p>','Entendi',()=>modal.close());
 }
 function historyPoints(items,amount,days,today){
  if(!items.length)return [];
@@ -439,7 +453,7 @@ function plot(series,future){
  read(series.length-1);
 }
 function scenario(){
- const amount=total(),g=data.goal;
+ const g=focused(),amount=g?.saved||0;
  if(privateMode||!g||amount>=g.value)return;
  const gap=g.value-amount,today=day(),value=parseMoney($('perValue').value),unit=$('perUnit').value;
  const result=simulate(gap,value,unit,today);
@@ -460,12 +474,15 @@ function scenario(){
  $('planMessage').innerHTML=msg;
 }
 function renderPlanner(){
- const amount=total(),g=data.goal,today=day();
- forecastCard(g,amount,today);
- const canPlan=!!g&&amount<g.value;
+ const amount=total(),g=focused(),today=day();
+ forecastCard(g,g?.saved||0,today);
+ const canPlan=!!g&&g.saved<g.value;
+ $('trends').hidden=screen==='goals'&&(!canPlan||privateMode);
+ if(screen==='goals'&&canPlan)view='plan';
  if(!canPlan)view='balance';
  if(!view)view=data.items.length>0?'balance':'plan';
- $('modeSwitch').hidden=!canPlan||privateMode;
+ $('modeSwitch').hidden=screen==='goals'||!canPlan||privateMode;
+ $('chartTitle').textContent=view==='plan'?'Simulação':'Evolução';
  $('actual').setAttribute('aria-pressed',String(view==='balance'));
  $('whatif').setAttribute('aria-pressed',String(view==='plan'));
  $('planControls').hidden=view!=='plan'||privateMode;
@@ -526,19 +543,272 @@ function goalValues(nameEl,valueEl){
  if(!value){valueEl.focus();throw Error('Informe um valor entre R$ 0,01 e '+real(limit)+'.')}
  return {name,value};
 }
-function saveGoal(nameEl,valueEl){
+let screen='home', selectedId=null, period=day().slice(0,7), stats;
+const focused=()=>data.goals.find(g=>g.id===selectedId)||data.goals.find(g=>g.saved<g.value)||data.goals[0]||null;
+const decimal=n=>(n/100).toFixed(2).replace('.',',');
+const shortMonth=m=>dateAt(m+'-01').toLocaleDateString('pt-BR',{month:'short',year:'numeric'}).replace(' de ',' ').replace('.','');
+const daysText=n=>n+(n===1?' dia':' dias');
+const palette=['#347afa','#16af99','#9972ee','#f59d45','#ed7198'];
+const colors=i=>palette[i%palette.length];
+const cancel='<button type="button" class="secondary" id="cancel">Cancelar</button>';
+function go(next){
+  screen=next;
+  for(const id of ['home','goals','analysis','profile'])$(id).hidden=id!==screen;
+  document.querySelectorAll('[data-screen]').forEach(b=>{
+    if(b.dataset.screen===next)b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  });
+  if(next==='goals'){
+    $('goalFocus').append($('goalBox'),$('trends'));
+    view='plan';
+  }else if(next==='home'){
+    $('home').insertBefore($('goalBox'),$('homeInsight'));
+    $('home').insertBefore($('trends'),$('homeInsight'));
+    view='balance';
+  }
+  render();
+  window.scrollTo({top:0,behavior:'instant'});
+}
+document.querySelectorAll('[data-screen]').forEach(b=>b.onclick=()=>go(b.dataset.screen));
+$('account').onclick=()=>go('profile');
+$('homeInsight').onclick=()=>go('analysis');
+$('moreGoals').onclick=()=>go('goals');
+$('createGoal').onclick=()=>goal('new');
+$('distribute').onclick=()=>division();
+$('goalList').onclick=e=>{
+  const btn=e.target.closest('[data-goal]');
+  if(!btn)return;
+  selectedId=btn.dataset.goal;
+  view='plan';
+  render();
+  if(window.matchMedia?.('(max-width:835px)').matches)$('goalBox').scrollIntoView({block:'start'});
+};
+function renderGoals(){
+  const current=focused(), all=total(), left=free(data.goals,all);
+  $('distribute').hidden=!data.goals.length||privateMode;
+  $('createGoal').hidden=!data.goals.length;
+  $('goalTitle').textContent=screen==='goals'?'Detalhes da meta':'Minha meta';
+  $('moreGoals').hidden=screen==='goals'||!current;
+  $('moreGoals').textContent=data.goals.length>1?'Ver as '+data.goals.length+' metas':'Gerenciar metas';
+  $('allocation').innerHTML='<div class="heading"><span>Saldo livre</span><strong>'+cash(left)+'</strong></div>'+
+    (privateMode?'':'<div class="strip">'+data.goals.map((g,i)=>'<i style="width:'+(all?g.saved/all*100:0)+'%;background:'+colors(i)+'"></i>').join('')+'</div>')+
+    '<small>'+cash(reserved(data.goals))+' em metas de um total de '+cash(all)+'.</small>';
+  $('goalList').innerHTML=data.goals.map((g,i)=>
+    '<button class="goalRow" data-goal="'+g.id+'" aria-pressed="'+(g.id===current?.id)+'"><i style="background:'+colors(i)+'"></i><span><b>'+txt(g.name)+'</b><small>'+cash(g.saved)+' de '+cash(g.value)+'</small></span><strong>'+(privateMode?'••':Math.floor(g.saved/g.value*100)+'%')+'</strong>'+icon('next')+'</button>'
+  ).join('')||'<p class="muted">Crie sua primeira meta para separar uma parte do saldo.</p>';
+}
+function division(){
+  const all=total();
+  const body='<p class="muted">Defina o total de cada meta. O restante fica livre. Seu histórico não muda.</p>'+
+    data.goals.map((g,i)=>'<label for="part'+i+'">'+txt(g.name)+' · até '+real(g.value)+'</label><input inputmode="decimal" maxlength="19" id="part'+i+'" value="'+decimal(g.saved)+'">').join('')+
+    '<p id="freeHint" role="status"></p>';
+  const calculate=()=>data.goals.map((g,i)=>{
+    const s=$('part'+i).value.trim();
+    const saved=parseMoney(s);
+    if(s&&!saved&&!/^0+([,.]0{1,2})?$/.test(s))throw Error('Valor inválido em '+g.name+'.');
+    if(saved>g.value)throw Error('O valor de '+g.name+' ultrapassa a meta.');
+    return {...g,saved};
+  });
+  show('Redistribuir saldo',body,'Salvar divisão',()=>{
+    const goals=calculate();
+    if(free(goals,all)<0)throw Error('A divisão excede o saldo disponível.');
+    commit({...data,goals},'Saldo redistribuído.');
+  },cancel);
+  function preview(){
+    $('err').textContent='';
+    try{
+      const available=free(calculate(),all);
+      $('freeHint').textContent=available<0?'Acima do saldo em '+real(-available):'Saldo livre após a divisão · '+real(available);
+    }catch(e){$('freeHint').textContent=e.message}
+  }
+  data.goals.forEach((_,i)=>$('part'+i).oninput=preview);
+  preview();
+}
+function saveGoal(nameEl,valueEl,existing=null){
  const next=goalValues(nameEl,valueEl);
- commit({...data,goal:next,previousGoal:null},'Meta salva.');
+ if(data.goals.some(g=>g.id!==existing?.id&&g.name.toLocaleLowerCase('pt-BR')===next.name.toLocaleLowerCase('pt-BR')))throw Error('Já existe uma meta com esse nome.');
+ const id=existing?.id||crypto.randomUUID();
+ const saved=Math.min(next.value,existing?.saved??free(data.goals,total()));
+ const g={...next,id,saved};
+ const goals=existing?data.goals.map(old=>old.id===id?g:old):[...data.goals,g];
+ selectedId=id;
+ commit({...data,goals,previousGoal:null},'Meta salva.');
 }
-function goal(review=false){
- const g=review===true?data.previousGoal:data.goal;
- show(review===true?'Revisar meta anterior':'Editar meta',
- '<label for="name">Nome da meta</label><input id="name" maxlength="40" autocomplete="off" value="'+txt(g?.name||'')+'">'+amountInput(g?.value,'Valor da meta'),
- 'Salvar meta',()=>saveGoal($('name'),$('value')),
- '<button type="button" class="secondary negative" id="remove">Remover meta</button>');
+function goal(mode){
+ const review=mode===true, adding=mode==='new';
+ const g=review?data.previousGoal:adding?null:focused();
+ const hint=adding?'O saldo livre será reservado até o valor da meta. Você pode ajustar em Redistribuir.':'Se reduzir o valor abaixo do reservado, a diferença fica livre.';
+ show(review?'Revisar meta anterior':adding?'Nova meta':'Editar meta',
+ '<label for="name">Nome da meta</label><input id="name" maxlength="40" autocomplete="off" value="'+txt(g?.name||'')+'">'+amountInput(g?.value,'Valor da meta')+'<p class="muted help">'+hint+'</p>',
+ 'Salvar meta',()=>saveGoal($('name'),$('value'),review?null:g),
+ adding?cancel:'<button type="button" class="secondary negative" id="remove">Remover meta</button>');
  $('name').focus();
- $('remove').onclick=()=>show('Remover meta?','<p>Seu saldo e seu histórico serão mantidos.</p>','Remover meta',()=>commit({...data,goal:null,previousGoal:null},'Meta removida.'),'<button type="button" class="secondary" id="cancel">Cancelar</button>');
+ if(!adding)$('remove').onclick=()=>show('Remover meta?','<p>O dinheiro reservado volta ao saldo livre. Seu histórico será mantido.</p>','Remover meta',()=>commit({...data,goals:data.goals.filter(old=>old.id!==g.id),previousGoal:null},'Meta removida.'),cancel);
 }
+function amend(items,message){
+ const amount=items.reduce((sum,e)=>sum+e.value,0);
+ let needed=reserved(data.goals)-amount;
+ if(needed<=0||amount<0)return commit({...data,items},message);
+ const changes=[];
+ const goals=data.goals.map(g=>{
+   const remove=Math.min(needed,g.saved);
+   if(!remove)return g;
+   needed-=remove;
+   changes.push('<p>'+txt(g.name)+' · − '+cash(remove)+'</p>');
+   return {...g,saved:g.saved-remove};
+ });
+ const next=checked({...data,items,goals});
+ show('Ajustar as reservas?', '<p>Para manter as metas dentro do novo saldo, esta alteração também reduz os valores reservados.</p>'+changes.join('')+'<p class="muted">Se preferir outra divisão, cancele e redistribua em Metas.</p>', 'Confirmar ajuste',()=>commit(next,message),cancel);
+}
+function destination(sign){
+ if(!data.goals.length)return '';
+ const left=free(data.goals,total());
+ const auto=sign>0?(focused()?.saved<focused()?.value?focused():data.goals.find(g=>g.saved<g.value)):left?null:data.goals.find(g=>g.saved>0);
+ return '<label for="dest">'+(sign>0?'Guardar em':'Tirar de')+'</label><select id="dest"><option value="">Saldo livre · '+cash(left)+'</option>'+
+ (sign<0&&left<total()&&(left>0||data.goals.filter(g=>g.saved>0).length>1)?'<option value="*">Saldo livre e metas · '+cash(total())+'</option>':'')+
+ data.goals.map(g=>'<option value="'+g.id+'" '+(auto===g?'selected':'')+((sign>0?g.saved===g.value:!g.saved)?' disabled':'')+'>'+txt(g.name)+' · '+cash(g.saved)+'</option>').join('')+'</select>'+
+ (sign>0?'<small>O que ultrapassar a meta fica livre.</small>':'');
+}
+
+function countMoney(){
+ const rows=denominations.map(unit=>{
+   const label=cashShort(unit);
+   return (unit===20000?'<h3>Notas</h3>':unit===100?'<h3>Moedas</h3>':'')+
+    '<div class="denom"><label for="qty'+unit+'">'+label+'</label><button type="button" data-step="-1" data-unit="'+unit+'" aria-label="Remover '+label+'">'+icon('minus')+'</button><input id="qty'+unit+'" inputmode="numeric" maxlength="6" placeholder="0" autocomplete="off"><button type="button" data-step="1" data-unit="'+unit+'" aria-label="Adicionar '+label+'">'+icon('plus')+'</button></div>';
+ }).join('');
+ const calculate=()=>cashTotal(Object.fromEntries(denominations.map(unit=>{
+   const value=$('qty'+unit).value.trim();
+   return [unit,/^\d{0,6}$/.test(value)?Number(value):NaN];
+ })));
+ const choice='<div class="countTop"><label for="countType">O que você está contando?</label><select id="countType"><option value="entry">Só o dinheiro novo</option><option value="all">Todo o cofrinho</option></select><strong id="sumCash" aria-live="polite"></strong><small id="difference"></small></div>';
+ show('Contar dinheiro',choice+'<div class="denoms">'+rows+'</div>','Revisar lançamento',()=>{
+   const sum=calculate(),all=$('countType').value==='all',amount=sum-(all?total():0);
+   if(!sum||sum>limit)throw Error('Confira o total contado.');
+   if(!amount)throw Error('A contagem já confere com o saldo.');
+   entry(Math.sign(amount),undefined,{amount:Math.abs(amount),note:all?'Ajuste de contagem':'Notas e moedas'});
+ });
+ function update(){
+   $('err').textContent='';
+   try{
+     const sum=calculate(),diff=sum-total();
+     $('sumCash').textContent=real(sum);
+     $('difference').textContent=$('countType').value==='all'?(diff?(diff>0?'Entrada de ':'Retirada de ')+real(Math.abs(diff)):'O saldo confere.'):'Confira o valor antes de confirmar a entrada.';
+   }catch(e){$('sumCash').textContent='—';$('difference').textContent=e.message}
+ }
+ $('countType').onchange=update;
+ for(const unit of denominations)$('qty'+unit).oninput=update;
+ document.querySelectorAll('[data-step]').forEach(b=>b.onclick=()=>{
+   const input=$('qty'+b.dataset.unit);
+   const n=Number(input.value)||0;
+   input.value=String(Math.min(999999,Math.max(0,Math.floor(n)+Number(b.dataset.step))));
+   update();
+ });
+ update();
+}
+$('countMoney').onclick=countMoney;
+
+const awards={
+ start:['Primeira entrada','Registre um depósito','plus'],
+ three:['Ritmo de 3 dias','Guarde por 3 dias seguidos','calendar'],
+ five:['Primeiros R$ 500','Alcance R$ 500 de saldo','spark'],
+ ten:['Primeiros R$ 1.000','Alcance R$ 1.000 de saldo','trophy'],
+ half:['Metade do caminho','Complete 50% de uma meta','target'],
+ done:['Meta atingida','Complete uma meta','check']
+};
+function comparison(key){
+ const {current,previous,end,delta}=monthlyComparison(stats,key,day());
+ if(!previous)return '';
+ const periodText=end?'até o dia '+end+' de cada mês':'nos dois meses completos';
+ const variation=Math.abs(delta)*100/previous;
+ const pct=variation<.1?'menos de 0,1':variation.toLocaleString('pt-BR',{maximumFractionDigits:1});
+ return delta?'Em depósitos, '+pct+'% a '+(delta>0?'mais':'menos')+' que no mês anterior, '+periodText+'.':'Mesmo total de depósitos que no mês anterior, '+periodText+'.';
+}
+function tip(){
+ const f=forecastNow, m=day().slice(0,7);
+ if(privateMode)return 'Veja sua sequência e as conquistas em Análises.';
+ if(f?.state==='ready'){
+   const saved=f.left-Math.ceil(f.gap*f.days/(f.net+500*f.days));
+   if(saved>0)return 'Com mais '+real(500)+' por dia, você pode antecipar '+txt(focused().name)+' em '+daysText(saved)+', se dedicar todo o ritmo de economia a essa meta.';
+ }
+ if(comparison(m))return comparison(m);
+ if(stats.streak>=2)return 'Você guardou dinheiro por '+daysText(stats.streak)+' seguidos. Seu recorde é de '+daysText(stats.record)+'.';
+ if(f?.gap>0)return 'Para alcançar '+txt(focused().name)+' em 30 dias, reserve '+real(Math.ceil(f.gap/30))+' por dia.';
+ if(stats.months.get(m)?.days)return 'Você guardou dinheiro em '+daysText(stats.months.get(m).days)+' neste mês. Confira seu calendário.';
+ return 'Conte as notas e moedas do seu cofrinho para registrar uma entrada.';
+}
+function recap(){
+ const today=day(),now=today.slice(0,7);
+ const current=stats.months.get(period)||{net:0,inflow:0,outflow:0,days:0};
+ $('periodLabel').textContent=shortMonth(period);
+ $('nextMonth').disabled=period>=now;
+ $('prevMonth').disabled=period<='1900-01';
+ const best=stats.best;
+ const detail=privateMode?'Valores ocultos':comparison(period)||(current.days?'Média de '+real(Math.round(current.inflow/current.days))+' por dia com depósitos.':'Ainda não há depósitos neste mês.');
+ $('recap').innerHTML='<small>Saldo do mês</small><b class="big">'+cash(current.net)+'</b>'+
+ '<div class="twins"><div>Entradas<b class="positive">'+cash(current.inflow)+'</b></div><div>Saídas<b class="negative">'+cash(current.outflow)+'</b></div></div>'+
+ '<p class="trendTip">'+icon('spark')+'<span>'+detail+'</span></p>'+
+ '<p class="muted">'+(best&&!privateMode?'Melhor mês pelo saldo líquido · '+shortMonth(best.key)+' · '+real(best.net):'O melhor mês considera as entradas menos as saídas.')+'</p>';
+ const months=Array.from({length:6},(_,i)=>{
+   const k=monthShift(period,i-5);
+   return {k,...(stats.months.get(k)||{inflow:0,outflow:0})};
+ });
+ const max=Math.max(1,...months.flatMap(m=>[m.inflow,m.outflow]));
+ $('bars').innerHTML=privateMode?'<p class="muted">Valores ocultos</p>':'<div class="columns">'+months.map(m=>{
+   const label=shortMonth(m.k)+' · Entradas '+cash(m.inflow)+' · Saídas '+cash(m.outflow);
+   return '<button data-month="'+m.k+'" title="'+label+'" aria-label="'+label+'" aria-pressed="'+(m.k===period)+'"><span><i style="height:'+m.inflow/max*100+'%"></i><i style="height:'+m.outflow/max*100+'%"></i></span>'+shortMonth(m.k).split(' ')[0]+'</button>';
+ }).join('')+'</div><div class="legend"><span>Entradas</span><span>Saídas</span></div>';
+ $('dayCount').textContent=daysText(current.days);
+ const start=dateAt(period+'-01').getDay();
+ const end=new Date(+period.slice(0,4),+period.slice(5),0).getDate();
+ let cells=['D','S','T','Q','Q','S','S'].map(s=>'<small>'+s+'</small>').join('')+'<i></i>'.repeat(start);
+ for(let i=1;i<=end;i++){
+   const d=period+'-'+String(i).padStart(2,'0'),deposit=stats.daily.get(d);
+   cells+='<button data-day="'+d+'" '+(d>today?'disabled':'')+' aria-label="'+prettyDate(d)+(deposit?', com depósito':'')+'" class="'+(deposit?'marked ':'')+(d===today?'today':'')+'">'+i+'</button>';
+ }
+ $('calendar').innerHTML=cells;
+ $('dayDetail').innerHTML='<div class="twins"><div>Sequência atual<b>'+daysText(stats.streak)+'</b></div><div>Recorde<b>'+daysText(stats.record)+'</b></div></div><small id="selectedDay">Dias em azul indicam depósitos. Toque para ver o total.</small>';
+ const visible=Object.keys(awards).filter(k=>!privateMode||['start','three'].includes(k));
+ $('earnedCount').textContent=visible.filter(k=>data.earned.includes(k)).length+' de '+visible.length;
+ $('medals').innerHTML=visible.map(k=>{
+   const [name,desc,mark]=awards[k],done=data.earned.includes(k);
+   return '<button data-award="'+k+'" class="'+(done?'won':'')+'" aria-label="'+name+' · '+(done?'Conquistado':'Pendente')+'"><span class="glyph">'+icon(done?mark:'lock')+'</span>'+name+'</button>';
+ }).join('');
+}
+$('calendar').onclick=e=>{
+ const d=e.target.closest('[data-day]')?.dataset.day;
+ if(!d)return;
+ const same=data.items.filter(item=>item.date===d);
+ $('selectedDay').textContent=shortDate(d)+' · '+(same.length?'Entradas '+cash(stats.daily.get(d)||0)+' · Saídas '+cash(same.reduce((sum,i)=>sum+Math.max(0,-i.value),0)):'Sem movimentações');
+};
+$('prevMonth').onclick=()=>{period=monthShift(period,-1);recap()};
+$('nextMonth').onclick=()=>{period=monthShift(period,1);recap()};
+$('bars').onclick=e=>{
+ const m=e.target.closest('[data-month]')?.dataset.month;
+ if(m&&m>='1900-01'){period=m;recap()}
+};
+$('medals').onclick=e=>{
+ const k=e.target.closest('[data-award]')?.dataset.award;
+ if(k)show(awards[k][0],'<p>'+awards[k][1]+'.</p><p class="muted">'+(data.earned.includes(k)?'Conquista desbloqueada.':'Ainda em andamento.')+'</p>','Entendi',()=>modal.close());
+};
+function renderExtras(){
+ stats=report(data.items,day());
+ $('homeTip').innerHTML='<b>Seu ritmo</b><small>'+tip()+'</small>';
+ renderGoals();
+ if(screen==='analysis')recap();
+ if(screen==='profile'){
+   const name=account?.name||'Minha conta';
+   $('userName').textContent=name;
+   $('initial').textContent=Array.from(name)[0].toUpperCase();
+   $('accountName').textContent=account?.email||'Google';
+   $('dark').setAttribute('aria-checked',String(!isLight));
+   $('hideCash').setAttribute('aria-checked',String(privateMode));
+ }
+}
+$('dark').onclick=()=>{isLight=!isLight;changeDisplay()};
+$('hideCash').onclick=()=>{privateMode=!privateMode;changeDisplay()};
+$('leave').onclick=()=>show('Sair da conta?','<p>Você precisará entrar novamente para acessar seu cofrinho.</p>','Sair',signOut,cancel);
+$('security').onclick=()=>show('Acesso e segurança','<p>Você entrou com o Google. Use a mesma conta para acessar seus registros em outro aparelho.</p><p class="muted">Em um aparelho compartilhado, saia ao terminar. Ocultar valores protege a visualização do painel, mas não bloqueia o acesso aos registros nem aos backups.</p>','Entendi',()=>modal.close());
+
 $('creator').onsubmit=e=>{
  e.preventDefault();
  $('goalError').textContent='';
@@ -549,11 +819,11 @@ $('review').onclick=()=>goal(true);
 $('goalName').oninput=$('goalValue').oninput=()=>{$('goalError').textContent=''};
 function celebrate(){
  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
- $('goalBox').animate?.([{transform:'scale(1)'},{transform:'scale(1.018)'},{transform:'scale(1)'}],{duration:480,easing:'ease-out'});
+ $(screen==='home'?'balance':'goalBox').animate?.([{transform:'scale(1)'},{transform:'scale(1.018)'},{transform:'scale(1)'}],{duration:480,easing:'ease-out'});
 }
 
 function backup(){
- show('Backup do cofrinho','<p class="muted">Baixe uma cópia dos seus registros e da sua meta ou restaure o arquivo JSON de um cofrinho anterior. Guarde essa cópia em um lugar seguro.</p><input hidden type="file" id="file" accept=".json,application/json">','',null,
+ show('Backup do cofrinho','<p class="muted">Baixe uma cópia dos seus registros e das suas metas ou restaure o arquivo JSON de um cofrinho anterior. Guarde essa cópia em um lugar seguro.</p><input hidden type="file" id="file" accept=".json,application/json">','',null,
  '<button type="button" class="primary" id="download">Baixar backup</button><button type="button" class="secondary" id="restore">Restaurar backup</button>'+(recovery?'<button type="button" class="secondary" id="previous">Recuperar cópia anterior</button>':''));
  $('download').onclick=()=>{
  const a=document.createElement('a');a.download='cofrinho-'+day()+'.json';
@@ -571,7 +841,7 @@ function backup(){
 function previewBackup(s){
  try{
  const next=restoreData(JSON.parse(s));
- show('Restaurar backup?','<p>Este arquivo tem '+next.items.length+' registro(s) e saldo de '+cash(next.items.reduce((n,e)=>n+e.value,0))+'.</p><p class="muted" style="margin-top:12px">A restauração substitui o histórico e a meta atuais. Baixe uma cópia antes de continuar.</p>','Restaurar e substituir',()=>commit(next,'Backup restaurado.',true),'<button type="button" class="secondary" id="cancel">Cancelar</button>');
+ show('Restaurar backup?','<p>Este arquivo tem '+next.items.length+' registro(s) e saldo de '+cash(next.items.reduce((n,e)=>n+e.value,0))+'.</p><p class="muted" style="margin-top:12px">A restauração substitui o histórico, as metas e as conquistas atuais. Baixe uma cópia antes de continuar.</p>','Restaurar e substituir',()=>commit(next,'Backup restaurado.',true),'<button type="button" class="secondary" id="cancel">Cancelar</button>');
  }catch{$('err').textContent='Arquivo inválido. Selecione um backup JSON deste cofrinho.'}
 }
 function changeDisplay(){try{localStorage.setItem(prefs,JSON.stringify({light:isLight,hide:privateMode}))}catch{}render()}
