@@ -67,6 +67,7 @@ const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('c
 function gate(message, mode='busy') {
   modal.close();
   $('dashboard').hidden = true;
+  $('gate').dataset.mode = mode;
   $('gate').hidden = false;
   $('gateStatus').textContent = message;
   $('login').hidden = mode !== 'login';
@@ -74,8 +75,14 @@ function gate(message, mode='busy') {
   $('switchAccount').hidden = mode !== 'retry' || !account;
 }
 
-async function start() {
-  gate('Conectando…');
+async function start(message = 'Abrindo seu cofrinho…') {
+  try {
+    const p = JSON.parse(localStorage.getItem(prefs));
+    isLight = p?.light !== false;
+    privateMode = !!p?.hide;
+  } catch {}
+  document.documentElement.classList.toggle('light', isLight);
+  gate(message);
   try {
     const {data:session, error} = await auth.getSession();
     if (error && error.status !== 401) throw error;
@@ -85,12 +92,8 @@ async function start() {
     }
     account = session.user;
     db = vault(auth, account.id);
+    $('gateStatus').textContent = 'Sincronizando seus dados…';
     const row = await db.read();
-    try {
-      const p = JSON.parse(localStorage.getItem(prefs));
-      isLight = p?.light !== false;
-      privateMode = !!p?.hide;
-    } catch {}
     $('gate').hidden = true;
     $('dashboard').hidden = false;
     applyRow(row);
@@ -110,6 +113,7 @@ function applyRow(row) {
 async function refresh() {
   if (!db || saving || refreshing || modal.open || $('dashboard').hidden) return;
   refreshing = true;
+  $('sync').hidden = false;
   const previous = revision;
   try {
     const session = await auth.getSession();
@@ -127,6 +131,7 @@ async function refresh() {
     else $('warning').textContent = 'Sem sincronização. Os valores podem estar desatualizados.';
   } finally {
     refreshing = false;
+    $('sync').hidden = true;
   }
 }
 
@@ -177,15 +182,17 @@ async function persist(value,msg,restore) {
   const label = submit?.innerHTML;
   saving = true;
   $('dashboard').inert = modal.inert = true;
-  if (submit) submit.textContent = 'Salvando…';
+  if (submit) {
+    submit.setAttribute('aria-busy','true');
+    submit.textContent = 'Salvando…';
+  }
   try {
     revision = await db.save(revision, value, restore && revision ? data : undefined);
     if (restore && revision > 1) recovery = data;
   } catch (err) {
     if (err instanceof Conflict) {
       modal.close();
-      gate('O cofrinho mudou em outro dispositivo. Atualizando…');
-      await start();
+      await start('O cofrinho mudou em outro dispositivo. Atualizando…');
       if (!$('dashboard').hidden) notice('Dados atualizados. Confira e repita a alteração.');
     } else if (err instanceof LoginRequired) {
       gate('Entre novamente para continuar.', 'login');
@@ -196,7 +203,10 @@ async function persist(value,msg,restore) {
   } finally {
     saving = false;
     $('dashboard').inert = modal.inert = false;
-    if (submit) submit.innerHTML = label;
+    if (submit) {
+      submit.removeAttribute('aria-busy');
+      submit.innerHTML = label;
+    }
   }
   if (restore || previousGoal !== value.goal?.value || (!data.items.length && value.items.length)) view = null;
   data = value;
@@ -208,7 +218,7 @@ async function persist(value,msg,restore) {
   shown = 6;
   filter = 0;
   render();
-  animateBalance();
+  if (!privateMode && before !== total()) animateBalance();
   channel?.postMessage('updated');
   if (!restore && data.goal && total() >= data.goal.value &&
       (before < data.goal.value || previousGoal !== data.goal.value) && !privateMode) {
@@ -234,8 +244,13 @@ function showBalance(amount){
  el.innerHTML='<span class="currency">R$</span>'+parts[0]+'<span class="cents">,'+parts[1]+'</span>';
 }
 function animateBalance(){
- const el=$('balance');
- if(el.classList){el.classList.remove('pop');void el.offsetWidth;el.classList.add('pop')}
+ if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+ for(const id of ['balance','net']){
+   $(id).animate?.([
+     {opacity:.5,transform:'translateY(5px)'},
+     {opacity:1,transform:'translateY(0)'}
+   ],{duration:330,easing:'cubic-bezier(.2,.8,.2,1)'});
+ }
 }
 function render(){
  document.documentElement.classList.toggle('light',isLight);
@@ -486,6 +501,7 @@ document.querySelectorAll('[data-span]').forEach(b=>b.onclick=()=>{span=+b.datas
 
 function updateGoal(g,amount){
  const info=$('goalInfo'),creator=$('creator');
+ const oldProgress=Number(info.querySelector('.track')?.getAttribute('aria-valuenow') || 0);
  $('editGoal').hidden=!g;
  creator.hidden=!!g;
  info.hidden=!g;
@@ -496,6 +512,12 @@ function updateGoal(g,amount){
  const label=privateMode?'••':progress.toLocaleString('pt-BR')+'%';
  const remaining=privateMode?'Valores ocultos':reached?'Meta atingida':'Faltam '+cash(g.value-amount);
  info.innerHTML='<div class="goalTop"><h3>'+txt(g.name)+'</h3><strong>'+label+'</strong></div><div class="track" role="progressbar" aria-label="Progresso da meta" aria-valuemin="0" aria-valuemax="100" '+(privateMode?'':'aria-valuenow="'+progress+'"')+'><div style="width:'+progress+'%"></div></div><div class="goalBottom"><span>'+remaining+'</span><span>Meta de '+cash(g.value)+'</span></div>';
+ if(!privateMode && progress!==oldProgress && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+   info.querySelector('.track div')?.animate?.(
+     [{width:oldProgress+'%'},{width:progress+'%'}],
+     {duration:520,easing:'cubic-bezier(.2,.8,.2,1)'}
+   );
+ }
 }
 function goalValues(nameEl,valueEl){
  const name=nameEl.value.trim();

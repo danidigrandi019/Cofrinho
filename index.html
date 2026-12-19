@@ -4,19 +4,20 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#f4f7fc">
 <title>Cofrinho</title>
 <meta name="description" content="Acompanhe o saldo, crie sua meta e simule quanto tempo falta para alcançá-la.">
+<link rel="icon" type="image/png" sizes="48x48" href="/cofrinho-48.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/cofrinho-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" as="image" href="/cofrinho-192.png">
 <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-<div id="gate">
+<div id="gate" data-mode="busy">
   <section class="panel" aria-labelledby="welcome">
-    <svg class="brand" width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
-<defs><linearGradient id="loginBlue" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#3378f3"/><stop offset="1" stop-color="#1244ae"/></linearGradient></defs>
-<rect width="44" height="44" rx="12" fill="url(#loginBlue)"/>
-<g stroke="#fff" stroke-width="2.15" stroke-linejoin="round"><ellipse cx="22" cy="15.5" rx="10.4" ry="4.6"/><path d="M11.6 15.5v13c0 6.1 20.8 6.1 20.8 0v-13M11.6 22c0 6.1 20.8 6.1 20.8 0"/></g>
-</svg>
+    <img class="brand" src="/cofrinho-192.png" width="44" height="44" alt="">
     <h1 id="welcome">Cofrinho</h1>
     <p class="muted">Seu saldo, suas metas e seu histórico em qualquer dispositivo.</p>
-    <p id="gateStatus" role="status">Conectando…</p>
+    <div class="loadLine" aria-hidden="true"></div>
+    <p id="gateStatus" role="status">Abrindo seu cofrinho…</p>
     <button id="login" class="primary" hidden>Entrar com Google</button>
     <button id="retry" class="primary" hidden>Tentar novamente</button>
     <button id="switchAccount" class="secondary" hidden>Sair da conta</button>
@@ -25,11 +26,7 @@
 </div>
 <main id="dashboard" hidden>
 <header>
-<div class="flex logo"><svg class="brand" width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
-<defs><linearGradient id="logoBlue" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#3378f3"/><stop offset="1" stop-color="#1244ae"/></linearGradient></defs>
-<rect width="44" height="44" rx="12" fill="url(#logoBlue)"/>
-<g stroke="#fff" stroke-width="2.15" stroke-linejoin="round"><ellipse cx="22" cy="15.5" rx="10.4" ry="4.6"/><path d="M11.6 15.5v13c0 6.1 20.8 6.1 20.8 0v-13M11.6 22c0 6.1 20.8 6.1 20.8 0"/></g>
-</svg><h1>Cofrinho</h1></div>
+<div class="flex logo"><img class="brand" src="/cofrinho-192.png" width="44" height="44" alt=""><h1>Cofrinho</h1><span id="sync" role="status" aria-label="Sincronizando" hidden></span></div>
 <div class="tools"><button class="glass" id="backup" aria-label="Backup" title="Backup" data-icon="save"><span>Backup</span></button><button class="icon glass" id="theme" aria-label="Mudar tema"></button><button class="icon glass" id="account" aria-label="Minha conta" title="Minha conta" data-icon="user"></button></div>
 </header>
 <p id="warning" role="alert"></p>
